@@ -46,7 +46,9 @@ def publish_folder(folder):
     cap_path = os.path.join(folder, "caption.txt")
     if len(imgs) < 2: raise SystemExit(f"{folder}: JPG가 2장 미만")
     if not os.path.exists(cap_path): raise SystemExit(f"{folder}: caption.txt 없음")
-    if len(imgs) > MAX_ITEMS: raise SystemExit(f"{folder}: {len(imgs)}장 > 상한 {MAX_ITEMS}장")
+    if len(imgs) > MAX_ITEMS:
+        # 인스타 API 캐러셀 한도 초과: 인스타는 건너뛴다(스레드 게시는 별도 스크립트가 처리)
+        print(f"skip {folder}: {len(imgs)}장 > 인스타 상한 {MAX_ITEMS}장, 인스타는 수동 게시 필요"); return False
     caption = open(cap_path, encoding="utf-8").read().strip()
     date = os.path.basename(folder.rstrip("/"))
     urls = [f"{RAW_BASE}/posts/{date}/{urllib.parse.quote(os.path.basename(p))}" for p in imgs]

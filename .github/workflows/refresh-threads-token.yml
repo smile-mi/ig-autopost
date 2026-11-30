@@ -1,0 +1,23 @@
+name: refresh-threads-token
+on:
+  schedule:
+    - cron: "0 3 1,16 * *"
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 스레드 토큰 갱신(60일 만료 방지)
+        env:
+          THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$THREADS_TOKEN" ]; then echo "THREADS_TOKEN 없음: 건너뜀" >> $GITHUB_STEP_SUMMARY; exit 0; fi
+          if [ -z "$GH_TOKEN" ]; then echo "GH_PAT 없음: 갱신 불가" >> $GITHUB_STEP_SUMMARY; exit 1; fi
+          R=$(curl -s -G "https://graph.threads.net/refresh_access_token" --data-urlencode "grant_type=th_refresh_token" --data-urlencode "access_token=$THREADS_TOKEN")
+          NEW=$(printf %s "$R" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("access_token",""))')
+          if [ -z "$NEW" ]; then echo "토큰 갱신 실패(응답에 새 토큰 없음)" >> $GITHUB_STEP_SUMMARY; exit 1; fi
+          echo "::add-mask::$NEW"
+          printf %s "$NEW" | gh secret set THREADS_TOKEN --repo "$GITHUB_REPOSITORY"
+          echo "스레드 토큰 갱신 완료" >> $GITHUB_STEP_SUMMARY

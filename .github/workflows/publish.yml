@@ -25,8 +25,18 @@ jobs:
           REPO: ${{ github.repository }}
           MAX_ITEMS: ${{ vars.MAX_ITEMS || '10' }}
         run: python3 scripts/publish.py
+      - name: 스레드 게시
+        if: ${{ !cancelled() }}
+        env:
+          THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$THREADS_TOKEN" ]; then echo "THREADS_TOKEN 없음: 스레드 게시 건너뜀"; exit 0; fi
+          python3 scripts/publish_threads.py
       - name: 게시 기록 저장(중복 방지)
+        if: ${{ !cancelled() }}
         run: |
           git config user.name "ig-autopost"; git config user.email "ig-autopost@users.noreply.github.com"
-          git add posts/*/published.json || true
+          git add posts/*/published.json posts/*/threads_published.json || true
           git diff --cached --quiet || (git commit -m "posted" && git push)
