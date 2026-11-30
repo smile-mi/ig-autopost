@@ -42,6 +42,8 @@ def publish_folder(folder):
     marker = os.path.join(folder, "published.json")
     if os.path.exists(marker):
         print(f"skip {folder}: 이미 게시됨"); return False
+    if os.path.exists(os.path.join(folder, "failed.json")):
+        print(f"skip {folder}: 이전에 실패 기록됨(failed.json) - 다시 시도하려면 파일을 삭제하세요"); return False
     imgs = sorted(glob.glob(os.path.join(folder, "*.jpg")))
     cap_path = os.path.join(folder, "caption.txt")
     if len(imgs) < 2: raise SystemExit(f"{folder}: JPG가 2장 미만")
@@ -70,5 +72,15 @@ if __name__ == "__main__":
     if not DRY and not (TOKEN and UID and (REPO or os.environ.get("RAW_BASE"))):
         sys.exit("IG_TOKEN / IG_USER_ID / REPO 가 필요해요")
     folders = [a for a in sys.argv[1:]] or sorted(d for d in glob.glob("posts/*") if os.path.isdir(d))
-    changed = [publish_folder(f) for f in folders]
-    sys.exit(0)
+    failed = []
+    for f in folders:
+        try:
+            publish_folder(f)
+        except SystemExit as e:
+            msg = str(e.code)
+            print(f"실패 {f}: {msg}")
+            failed.append((f, msg))
+            if not DRY and os.path.isdir(f):
+                json.dump({"error": msg[:800], "at": time.strftime("%Y-%m-%d %H:%M:%S")},
+                          open(os.path.join(f, "failed.json"), "w"), ensure_ascii=False)
+    sys.exit(1 if failed else 0)

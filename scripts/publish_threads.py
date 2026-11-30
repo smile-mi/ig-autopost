@@ -107,5 +107,16 @@ if __name__ == "__main__":
     if os.environ.get("CHECK_ONLY") == "1":
         sys.exit(0)
     folders = [a for a in sys.argv[1:]] or sorted(d for d in glob.glob("posts/*") if os.path.isdir(d))
+    failed = 0
     for f in folders:
-        publish_folder(f)
+        if os.path.exists(os.path.join(f, "threads_failed.json")):
+            print(f"skip {f}: 이전 실패 기록됨(threads_failed.json)"); continue
+        try:
+            publish_folder(f)
+        except SystemExit as e:
+            failed += 1
+            note(f"스레드 실패 {f}: {e.code}")
+            if not DRY and os.path.isdir(f):
+                json.dump({"error": str(e.code)[:800], "at": time.strftime("%Y-%m-%d %H:%M:%S")},
+                          open(os.path.join(f, "threads_failed.json"), "w"), ensure_ascii=False)
+    sys.exit(1 if failed else 0)
