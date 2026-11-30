@@ -9,7 +9,7 @@ import json, os, sys, time, glob, urllib.request, urllib.parse, urllib.error
 
 API = os.environ.get("THREADS_API_BASE", "https://graph.threads.net/v1.0").rstrip("/")
 TOKEN = os.environ.get("THREADS_TOKEN", "")
-UID = os.environ.get("THREADS_USER_ID", "")
+UID = os.environ.get("THREADS_USER_ID") or "me"   # 비우면 토큰 주인 계정(me)
 REPO = os.environ.get("REPO", "")
 BRANCH = os.environ.get("BRANCH", "main")
 RAW_BASE = os.environ.get("RAW_BASE", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}").rstrip("/")
@@ -60,7 +60,7 @@ def wait_finished(cid, tries=30):
 def check_token():
     r = call("GET", "me", {"fields": "id,username"})
     note(f"스레드 토큰 확인 결과: username={r.get('username')}")
-    if UID and r.get("id") != UID:
+    if UID != "me" and r.get("id") != UID:
         note("THREADS_USER_ID 와 토큰의 계정이 달라요")
         raise SystemExit(1)
 
@@ -100,8 +100,8 @@ def publish_folder(folder):
 
 
 if __name__ == "__main__":
-    if not DRY and not (TOKEN and UID and (REPO or os.environ.get("RAW_BASE"))):
-        sys.exit("THREADS_TOKEN / THREADS_USER_ID / REPO 가 필요해요")
+    if not DRY and not (TOKEN and (REPO or os.environ.get("RAW_BASE"))):
+        sys.exit("THREADS_TOKEN / REPO 가 필요해요")
     if not DRY:
         check_token()
     if os.environ.get("CHECK_ONLY") == "1":

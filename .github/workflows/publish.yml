@@ -23,7 +23,7 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_API_BASE: https://graph.facebook.com/v21.0
           REPO: ${{ github.repository }}
-          MAX_ITEMS: ${{ vars.MAX_ITEMS || '10' }}
+          MAX_ITEMS: ${{ vars.MAX_ITEMS || '20' }}
         run: python3 scripts/publish.py
       - name: 스레드 게시
         if: ${{ !cancelled() }}

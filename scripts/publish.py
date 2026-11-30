@@ -2,7 +2,7 @@
 """posts/<YYYYMMDD>/ 폴더의 JPG 카드 + caption.txt 를 인스타 캐러셀로 게시한다.
 표준 라이브러리만 사용. 이미 게시한 폴더(published.json 존재)는 건너뛴다(중복 방지).
 환경변수: IG_TOKEN, IG_USER_ID, REPO(owner/name), BRANCH(기본 main),
-          [선택] IG_API_BASE(테스트용), MAX_ITEMS(기본 10), DRY_RUN=1
+          [선택] IG_API_BASE(테스트용), MAX_ITEMS(기본 20), DRY_RUN=1
 """
 import json, os, sys, time, glob, urllib.request, urllib.parse, urllib.error
 
@@ -12,7 +12,7 @@ UID = os.environ.get("IG_USER_ID", "")
 REPO = os.environ.get("REPO", "")
 BRANCH = os.environ.get("BRANCH", "main")
 RAW_BASE = os.environ.get("RAW_BASE", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}").rstrip("/")
-MAX_ITEMS = int(os.environ.get("MAX_ITEMS", "10"))
+MAX_ITEMS = int(os.environ.get("MAX_ITEMS", "20"))
 DRY = os.environ.get("DRY_RUN") == "1"
 
 def call(method, path, params):
@@ -46,9 +46,7 @@ def publish_folder(folder):
     cap_path = os.path.join(folder, "caption.txt")
     if len(imgs) < 2: raise SystemExit(f"{folder}: JPG가 2장 미만")
     if not os.path.exists(cap_path): raise SystemExit(f"{folder}: caption.txt 없음")
-    if len(imgs) > MAX_ITEMS:
-        # 인스타 API 캐러셀 한도 초과: 인스타는 건너뛴다(스레드 게시는 별도 스크립트가 처리)
-        print(f"skip {folder}: {len(imgs)}장 > 인스타 상한 {MAX_ITEMS}장, 인스타는 수동 게시 필요"); return False
+    if len(imgs) > MAX_ITEMS: raise SystemExit(f"{folder}: {len(imgs)}장 > 상한 {MAX_ITEMS}장")
     caption = open(cap_path, encoding="utf-8").read().strip()
     date = os.path.basename(folder.rstrip("/"))
     urls = [f"{RAW_BASE}/posts/{date}/{urllib.parse.quote(os.path.basename(p))}" for p in imgs]
