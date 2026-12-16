@@ -5,7 +5,7 @@
 환경변수: THREADS_TOKEN, THREADS_USER_ID, REPO(owner/name), BRANCH(기본 main),
           [선택] THREADS_MAX_ITEMS(기본 20), DRY_RUN=1, CHECK_ONLY=1(토큰 확인만)
 """
-import json, os, sys, time, glob, urllib.request, urllib.parse, urllib.error
+import datetime, json, os, sys, time, glob, urllib.request, urllib.parse, urllib.error
 
 API = os.environ.get("THREADS_API_BASE", "https://graph.threads.net/v1.0").rstrip("/")
 TOKEN = os.environ.get("THREADS_TOKEN", "")
@@ -15,8 +15,19 @@ BRANCH = os.environ.get("BRANCH", "main")
 RAW_BASE = os.environ.get("RAW_BASE", f"https://raw.githubusercontent.com/{REPO}/{BRANCH}").rstrip("/")
 MAX_ITEMS = int(os.environ.get("THREADS_MAX_ITEMS", "20"))
 MAX_TEXT = 500
+# 컨테이너가 FINISHED 가 된 직후 바로 게시하면 "Media Not Found"(code 24 / subcode 4279009)가
+# 가끔 난다. Meta 안내대로 게시 전에 잠시 기다린다.
+PUBLISH_WAIT = int(os.environ.get("THREADS_PUBLISH_WAIT", "30"))
+MEDIA_NOT_FOUND_SUBCODE = 4279009
 DRY = os.environ.get("DRY_RUN") == "1"
 SUMMARY = os.environ.get("GITHUB_STEP_SUMMARY")
+
+
+class ApiError(SystemExit):
+    """스레드 API 오류. SystemExit 의 code 에 사람이 읽을 메시지를 담는다(threads_failed.json 에 기록됨)."""
+    def __init__(self, msg, status=None, code=None, subcode=None):
+        super().__init__(msg)
+        self.status, self.api_code, self.subcode = status, code, subcode
 
 
 def note(msg):
@@ -40,7 +51,16 @@ def call(method, path, params):
         body = e.read().decode(errors="replace")
         # 토큰이 로그에 찍히지 않게 URL은 출력하지 않는다
         note(f"스레드 API 오류 {e.code} ({method} {path}): {body[:500]}")
-        raise SystemExit(1)
+        code = subcode = None
+        detail = body[:300]
+        try:
+            err = json.loads(body).get("error", {})
+            code, subcode = err.get("code"), err.get("error_subcode")
+            detail = err.get("error_user_msg") or err.get("message") or detail
+        except Exception:
+            pass
+        raise ApiError(f"API 오류 {e.code} ({method} {path}) code={code} subcode={subcode}: {detail}",
+                       e.code, code, subcode)
 
 
 def wait_finished(cid, tries=30):
@@ -50,19 +70,61 @@ def wait_finished(cid, tries=30):
         if s == "FINISHED":
             return
         if s in ("ERROR", "EXPIRED"):
-            note(f"컨테이너 {cid} 상태 {s}: {st.get('error_message', '')}")
-            raise SystemExit(1)
+            msg = f"컨테이너 {cid} 상태 {s}: {st.get('error_message', '')}"
+            note(msg)
+            raise SystemExit(msg)
         time.sleep(4)
-    note(f"컨테이너 {cid} 처리 시간 초과")
-    raise SystemExit(1)
+    msg = f"컨테이너 {cid} 처리 시간 초과"
+    note(msg)
+    raise SystemExit(msg)
+
+
+def find_recent_post(text, since):
+    """since(epoch) 이후 올라온 캐러셀 중 본문이 같은 글의 id. 없거나 조회 실패면 None."""
+    try:
+        r = call("GET", f"{UID}/threads", {"fields": "id,media_type,text,timestamp", "limit": "10"})
+    except SystemExit:
+        return None
+    want = text.strip()
+    for p in r.get("data", []):
+        if p.get("media_type") != "CAROUSEL_ALBUM" or (p.get("text") or "").strip() != want:
+            continue
+        try:
+            ts = datetime.datetime.strptime(p.get("timestamp", ""), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        except ValueError:
+            ts = since  # 시각을 못 읽으면 본문 일치만으로 판단
+        if ts >= since - 120:
+            return p.get("id")
+    return None
+
+
+def publish_container(car, text, since):
+    """threads_publish 호출. Media Not Found 면 실제로 올라갔는지 확인하고, 안 올라갔을 때만 한 번 재시도한다."""
+    for attempt in (1, 2):
+        try:
+            return call("POST", f"{UID}/threads_publish", {"creation_id": car})["id"]
+        except ApiError as e:
+            if e.subcode != MEDIA_NOT_FOUND_SUBCODE:
+                raise
+            note(f"Media Not Found ({attempt}차): 실제 게시 여부 확인 중")
+            time.sleep(15)
+            found = find_recent_post(text, since)
+            if found:
+                note(f"오류 응답이었지만 실제로는 게시됨: media_id={found}")
+                return found
+            if attempt == 2:
+                raise
+            note(f"게시된 글 없음: {PUBLISH_WAIT}초 뒤 한 번 다시 시도")
+            time.sleep(PUBLISH_WAIT)
 
 
 def check_token():
     r = call("GET", "me", {"fields": "id,username"})
     note(f"스레드 토큰 확인 결과: username={r.get('username')}")
     if UID != "me" and r.get("id") != UID:
-        note("THREADS_USER_ID 와 토큰의 계정이 달라요")
-        raise SystemExit(1)
+        msg = "THREADS_USER_ID 와 토큰의 계정이 달라요"
+        note(msg)
+        raise SystemExit(msg)
 
 
 def publish_folder(folder):
@@ -75,12 +137,11 @@ def publish_folder(folder):
         print(f"skip {date}: threads.txt 없음"); return False
     imgs = sorted(glob.glob(os.path.join(folder, "*.jpg")))
     text = open(txt_path, encoding="utf-8").read().strip()
-    if len(imgs) < 2:
-        note(f"{date}: JPG가 2장 미만"); raise SystemExit(1)
-    if len(imgs) > MAX_ITEMS:
-        note(f"{date}: {len(imgs)}장 > 스레드 상한 {MAX_ITEMS}장"); raise SystemExit(1)
-    if len(text) > MAX_TEXT:
-        note(f"{date}: 본문 {len(text)}자 > {MAX_TEXT}자"); raise SystemExit(1)
+    for bad, msg in ((len(imgs) < 2, f"{date}: JPG가 2장 미만"),
+                     (len(imgs) > MAX_ITEMS, f"{date}: {len(imgs)}장 > 스레드 상한 {MAX_ITEMS}장"),
+                     (len(text) > MAX_TEXT, f"{date}: 본문 {len(text)}자 > {MAX_TEXT}자")):
+        if bad:
+            note(msg); raise SystemExit(msg)
     urls = [f"{RAW_BASE}/posts/{date}/{urllib.parse.quote(os.path.basename(p))}" for p in imgs]
     print(f"{date}: 스레드 {len(imgs)}장 게시 준비")
     if DRY:
@@ -92,7 +153,9 @@ def publish_folder(folder):
         wait_finished(k)
     car = call("POST", f"{UID}/threads", {"media_type": "CAROUSEL", "children": ",".join(kids), "text": text})["id"]
     wait_finished(car)
-    media = call("POST", f"{UID}/threads_publish", {"creation_id": car})["id"]
+    since = time.time()
+    time.sleep(PUBLISH_WAIT)
+    media = publish_container(car, text, since)
     json.dump({"media_id": media, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "items": len(imgs)},
               open(marker, "w"), ensure_ascii=False)
     note(f"스레드 게시 완료 {date}: media_id={media}, {len(imgs)}장")
